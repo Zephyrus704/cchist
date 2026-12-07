@@ -5,15 +5,25 @@ import os
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _isolate_mimo(tmp_path, monkeypatch):
+    """默认把 MiMoCode 库指向不存在的文件,避免测试扫到真机上的会话。
+    MiMo 测试的 fake_mimo 夹具会覆盖此设置,指向自己的临时库。"""
+    monkeypatch.setenv("MIMOCODE_DB", str(tmp_path / "no-mimocode.db"))
+
+
 def _write_session(projects_dir, project, session_id, cwd, messages):
     """写一个 jsonl 会话文件。messages: [(type, text)]。"""
     d = projects_dir / project
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"{session_id}.jsonl"
-    lines = []
+    lines = [json.dumps({"type": "permission-mode", "permissionMode": "bypassPermissions"})]
     for i, (typ, text) in enumerate(messages):
+        msg = {"content": text}
+        if typ == "assistant":
+            msg["model"] = "claude-opus-4-8" if i < 3 else "<synthetic>"   # 末条是占位,应被忽略
         rec = {"type": typ, "cwd": cwd,
-               "message": {"content": text}, "timestamp": f"2026-08-06T0{i}:00:00Z"}
+               "message": msg, "timestamp": f"2026-08-06T0{i}:00:00Z"}
         lines.append(json.dumps(rec, ensure_ascii=False))
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -59,7 +69,12 @@ def _write_codex_session(sessions_dir, session_id, cwd, records):
     day.mkdir(parents=True, exist_ok=True)
     path = day / f"rollout-2026-08-06T10-00-00-{session_id}.jsonl"
     lines = [json.dumps({"timestamp": "2026-08-06T10:00:00Z", "type": "session_meta",
-                         "payload": {"session_id": session_id, "cwd": cwd}}, ensure_ascii=False)]
+                         "payload": {"session_id": session_id, "cwd": cwd,
+                                     "approval_policy": "never",
+                                     "sandbox_policy": {"type": "danger-full-access"}}}, ensure_ascii=False)]
+    for m in ("gpt-5", "gpt-6-astra"):
+        lines.append(json.dumps({"timestamp": "2026-08-06T10:00:00Z", "type": "turn_context",
+                                 "payload": {"cwd": cwd, "model": m}}))
     for role, text in records:
         lines.append(json.dumps({
             "timestamp": "2026-08-06T10:00:01Z", "type": "response_item",

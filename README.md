@@ -3,14 +3,15 @@
 ![Python](https://img.shields.io/badge/python-3.9+-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![tests](https://github.com/Zephyrus704/cchist/actions/workflows/tests.yml/badge.svg)
 
 > One place to browse, search and **resume** all your AI coding sessions —
-> across Claude Code and Codex.
+> across Claude Code, Codex and MiMoCode.
 
 [中文说明 →](README.zh-CN.md)
 
 Claude Code and Codex scatter every conversation into per-project folders
-(`~/.claude/projects/…`, `~/.codex/sessions/…`). Over time they become
-impossible to navigate: `--resume` only shows an auto-generated title, and the
-sessions are spread across a dozen directories.
+(`~/.claude/projects/…`, `~/.codex/sessions/…`), and MiMoCode keeps them all in
+one local database. Over time they become impossible to navigate: `--resume`
+only shows an auto-generated title, and the sessions are spread across a dozen
+directories.
 
 **cchist** flattens them all into one view. Search by title or full text, see
 the first & last message and turn counts, jump back into any session (it `cd`s
@@ -33,11 +34,11 @@ Two frontends, one core:
 
 | | |
 |---|---|
-| 🔀 **Multi-agent** | Unifies **Claude Code** and **Codex** sessions in one list |
+| 🔀 **Multi-agent** | Unifies **Claude Code**, **Codex** and **MiMoCode** sessions in one list |
 | 🗂 **Cross-project** | Every folder flattened into one view; sort by time / source / project / turns / size |
 | 🔍 **Search** | Filter by title / path / first & last message, or full-text scan the transcript |
-| ↩️ **Seamless resume** | Enter runs `claude --resume` / `codex resume` in the original directory |
-| 🗑 **Safe delete** | Trash first (recoverable); empty & orphaned sessions auto-flagged |
+| ↩️ **Seamless resume** | Enter runs `claude --resume` / `codex resume` / `mimo --session` in the original directory |
+| 🗑 **Safe delete** | Trash first (recoverable); empty & orphaned sessions auto-flagged. MiMoCode sessions have no trash — they are deleted via `mimo session delete` (permanent, double-confirmed) |
 | 🧹 **Batch cleanup** | Move all empty / orphaned sessions to trash at once |
 | ⬇️ **Export** | Export any conversation to Markdown |
 | 📊 **Stats** | Web overview: sessions-per-day trend and per-project breakdown |
@@ -67,8 +68,13 @@ cchist              # terminal UI (default)
 cchist web          # web UI (opens the browser)
 cchist web --port 9000 --no-browser
 cchist --rebuild-cache   # clear & rebuild the parse cache (if the list ever looks stale)
+cchist weekly --project os-animation-autotest --project flash-test-model --project tace_agent
 cchist --help
 ```
+
+`cchist weekly` creates a local, traceable work-week evidence bundle from Claude/Codex
+transcripts. It does not call a model or infer hours; pass `--project` repeatedly and
+give the generated `总结提示词.md` to Claude or Codex for the final report.
 
 ### TUI keys
 
@@ -110,16 +116,19 @@ Each tool stores sessions as JSONL with the working directory and every message:
 
 - **Claude Code** — `~/.claude/projects/<slug>/<session-id>.jsonl`
 - **Codex** — `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`
+- **MiMoCode** — `~/.local/share/mimocode/mimocode.db` (SQLite; sessions live in the database)
 
 cchist only reads them. A small `Provider` abstraction (`providers.py`) knows
 each tool's location, format and resume command; everything else (trash, search,
 sort, export, UI) is provider-agnostic. Resume writes a signal file, then the CLI
 wrapper `os.execvp`s into the real tool so the terminal is handed over cleanly.
 
-cchist **never modifies** your conversation files — it only moves/deletes them,
-and deletes go to a recoverable trash first.
+cchist **never modifies** your conversation data (the MiMoCode database is opened
+read-only; deletion goes through the official CLI), and deletes of Claude/Codex
+sessions go to a recoverable trash first. MiMoCode sessions have no trash — `d`
+deletes them via `mimo session delete`, behind a double confirmation.
 
-Parsed session metadata is cached to `~/.claude/.cchist_cache.json` (keyed by file
+Parsed session metadata is cached to `~/.claude/.cchist_cache.json` (keyed by
 mtime + size), so only new or changed sessions are re-read on later launches — the
 difference between an 11-second and a sub-second start on a multi-GB history.
 Ignored folders are skipped before their (often huge) files are fully read. Run

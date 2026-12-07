@@ -23,7 +23,7 @@ except ImportError as e:  # 友好提示
         "缺少 Web 依赖。请安装:pip install 'cchist[web]'  或  pip install fastapi uvicorn"
     ) from e
 
-from .. import config, core
+from .. import config, core, providers
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -72,6 +72,7 @@ def api_lang():
             "search": "搜索标题 / 路径 / 首末句…" if zh else "Search title / path / first & last…",
             "fulltext": "全文搜索" if zh else "Full-text",
             "sort_time": "按时间" if zh else "By time",
+            "sort_model": "按模型" if zh else "By model",
             "sort_project": "按项目" if zh else "By project",
             "sort_turns": "按轮数" if zh else "By turns",
             "sort_size": "按大小" if zh else "By size",
@@ -102,6 +103,11 @@ def api_lang():
             "confirm_cleanup": ("把所有空对话和孤儿会话(目录已删)移入回收站?可恢复。" if zh
                                 else "Move all empty & orphaned sessions to trash? Recoverable."),
             "confirm_delete": "彻底删除?不可恢复!" if zh else "Delete permanently? Cannot be undone!",
+            "confirm_hard_delete": ("删除此会话是硬删除:不进回收站、不可恢复!将调用其官方命令删除。确定吗?"
+                                    if zh else "Deleting this session is permanent: no trash, cannot be undone! "
+                                    "Its official CLI will be called. Continue?"),
+            "confirm_hard_delete2": ("再次确认:永久删除?" if zh else "Confirm again: permanently delete?"),
+            "hard_deleted": ("已永久删除" if zh else "Deleted permanently"),
             "confirm_shutdown": ("停止 cchist Web 服务器?停止后此页面将失效。" if zh
                                  else "Stop the cchist web server? This page will stop working."),
             "stopped": "✓ cchist Web 已停止" if zh else "✓ cchist web stopped",
@@ -164,7 +170,7 @@ def api_session_detail(session_id: str, trash: bool = False):
     # resume 命令(供网页复制),按 provider 生成
     target = s.cwd if s.cwd_exists else "~"
     from .. import providers
-    argv = providers.get(s.provider).resume_cmd(target, session_id)
+    argv = providers.get(s.provider).resume_cmd(target, session_id, s.resume_state)
     d["resume_cmd"] = f'cd "{target}" && ' + " ".join(argv)
     return d
 
@@ -176,15 +182,25 @@ def api_favorite(session_id: str):
 
 
 @app.post("/api/session/{session_id}/trash")
-def api_trash(session_id: str):
+def api_trash(session_id: str, confirm: bool = False):
     s = core.find_session(session_id, include_trash=False)
     if not s:
         raise HTTPException(404, "会话不存在")
+    prov = providers.get(s.provider)
+    if prov.trashable:
+        try:
+            core.move_to_trash(s)
+        except RuntimeError as e:
+            raise HTTPException(500, str(e))
+        return {"ok": True, "trashed": True}
+    # 库型会话(如 MiMoCode):没有可移动的文件,删除走官方命令且不可恢复
+    if not confirm:
+        raise HTTPException(409, f"{prov.label} 会话删除不可恢复(无回收站),需 confirm=1 显式确认")
     try:
-        core.move_to_trash(s)
+        core.delete_external(s)
     except RuntimeError as e:
         raise HTTPException(500, str(e))
-    return {"ok": True}
+    return {"ok": True, "trashed": False}
 
 
 @app.post("/api/session/{session_id}/restore")

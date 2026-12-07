@@ -178,3 +178,5 @@ main { flex: 1; display: flex; overflow: hidden; }
 ::-webkit-scrollbar { width: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+
+.tag.model { background: rgba(88,166,255,.15); color: #58a6ff; font-family: ui-monospace, monospace; }

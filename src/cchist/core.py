@@ -10,7 +10,7 @@ import glob
 import json
 import os
 import shutil
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from datetime import datetime
 
 from . import config, providers
@@ -39,6 +39,8 @@ class Session:
     ctime: float
     provider: str = "claude"  # 来自哪个 AI 工具:claude / codex ...
     in_trash: bool = False
+    model: str = ""           # 该会话最后使用的模型名(取不到为空)
+    resume_state: dict = field(default_factory=dict)  # 启动时可重放的权限状态；不含完整托管权限配置
 
     @property
     def total_turns(self) -> int:
@@ -46,13 +48,12 @@ class Session:
 
     @property
     def is_trivial(self) -> bool:
-        """真正的空对话才标记:没有任何真实用户消息,或用户提问了但助手完全没回。
-        不因"轮次少"就标,避免误伤简短但有效的对话。"""
-        if self.user_turns == 0:
-            return True
-        if self.user_turns >= 1 and self.assistant_turns == 0:
-            return True
-        return False
+        """真正的空对话才标记:没有任何有效回复,或无用户输入且只有一条助手消息(常为系统提示)。
+        不因"轮次少"就标,避免误伤简短但有效的对话;宿主协议驱动的自动执行会话
+        (真人输入为 0 但有大量助手产出)也不算空,不能进批量清理。"""
+        if self.assistant_turns == 0:
+            return True        # 有问无答,或什么都没有
+        return self.user_turns == 0 and self.assistant_turns <= 1
 
     @property
     def cwd_exists(self) -> bool:
@@ -115,6 +116,7 @@ class Session:
             cwd_exists=self.cwd_exists,
             project_label=self.project_label,
             provider_label=self.provider_label,
+            trashable=providers.get(self.provider).trashable,
             short_path=self.short_path,
             mtime_str=self.mtime_str,
             mtime_full=self.mtime_full,
@@ -139,22 +141,14 @@ def _is_real_user_text(txt: str) -> bool:
 
 
 def _session_id_from_path(path: str, provider_name: str) -> str:
-    """从文件名取会话 id。Codex 文件名 rollout-<时间>-<uuid>.jsonl,取末尾 uuid(5 段)。"""
-    base = os.path.basename(path)
-    if base.endswith(".jsonl"):
-        base = base[:-6]
-    if provider_name == "codex" and base.startswith("rollout-"):
-        parts = base.split("-")
-        if len(parts) >= 5:
-            return "-".join(parts[-5:])
-    return base
+    return providers.get(provider_name).session_id(path)
 
 
 # 解析结果缓存:path -> Session。避免重复扫描时反复读大文件。
 # 内存层(_parse_cache)在单进程内生效;磁盘层(cache_file)让缓存跨进程存活——
 # 这是性能关键:每次启动 cchist 都是新进程,没有磁盘缓存就得把全部(可能数 GB)
 # 会话文件重新逐行解析一遍。缓存按 path 存,失效判据是 mtime 或 size 变化。
-_CACHE_VERSION = 1
+_CACHE_VERSION = 3   # v3: Session 新增 resume_state 字段,旧缓存作废重建
 _parse_cache: dict = {}     # path -> Session
 _disk_loaded = False        # 磁盘缓存是否已载入本进程(懒加载,只载一次)
 _cache_dirty = False        # 有新解析/变更待落盘
@@ -191,7 +185,7 @@ def _flush_disk_cache():
     for path, sess in _parse_cache.items():
         if sess.in_trash:
             continue
-        if not os.path.exists(path):   # 顺带清理已删除文件的陈旧条目,防止缓存无限膨胀
+        if not providers.get(sess.provider).exists(path):   # 顺带清理已删除文件的陈旧条目,防止缓存无限膨胀
             continue
         entries[path] = asdict(sess)
     cf = config.cache_file()
@@ -230,45 +224,25 @@ def rebuild_cache():
 
 def _peek_cwd(path: str, provider_name: str, max_lines: int = 200) -> str:
     """只读文件开头若干行,尽快取出 cwd。用于"忽略目录跳过解析":
-    避免为判断归属而通读一个可能几十 MB 的大文件。取不到就返回 ""(交给完整解析)。"""
-    try:
-        with open(path, encoding="utf-8", errors="ignore") as f:
-            for i, line in enumerate(f):
-                if i >= max_lines:
-                    break
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    d = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if provider_name == "codex":
-                    payload = d.get("payload", {})
-                    if d.get("type") in ("session_meta", "turn_context") and payload.get("cwd"):
-                        return payload["cwd"]
-                else:
-                    if d.get("cwd"):
-                        return d["cwd"]
-    except OSError:
-        return ""
-    return ""
+    避免为判断归属而通读一个可能几十 MB 的大文件。取不到就返回 ""(交给完整解析)。
+    具体实现由 provider 提供(文件型读文件头,库型查库)。"""
+    return providers.get(provider_name).peek_cwd(path, max_lines)
 
 
 def parse_session(path: str, in_trash: bool = False, provider_name: str = "claude") -> Session | None:
     global _cache_dirty
+    prov = providers.get(provider_name)
     try:
-        st = os.stat(path)
-    except OSError:
+        mtime, size = prov.stat(path)   # 库型会话(如 MiMoCode)返回 DB 派生值,判据同样是"变了就重解析"
+    except (OSError, RuntimeError):
         return None
     _load_disk_cache()
     cached = _parse_cache.get(path)
-    if (cached and cached.mtime == st.st_mtime and cached.size == st.st_size
+    if (cached and cached.mtime == mtime and cached.size == size
             and cached.in_trash == in_trash):
         return cached
 
-    prov = providers.get(provider_name)
-    session_id = _session_id_from_path(path, provider_name)
+    session_id = prov.session_id(path)
     project_dir = os.path.basename(os.path.dirname(path))
     try:
         info = prov.parse(path)
@@ -285,11 +259,13 @@ def parse_session(path: str, in_trash: bool = False, provider_name: str = "claud
         last_assistant_msg=info.get("last_assistant", ""),
         user_turns=info.get("user_turns", 0),
         assistant_turns=info.get("assistant_turns", 0),
-        size=st.st_size,
-        mtime=st.st_mtime,
-        ctime=st.st_ctime,
+        size=size,
+        mtime=mtime,
+        ctime=mtime,
         provider=provider_name,
         in_trash=in_trash,
+        model=info.get("model", ""),
+        resume_state=info.get("resume_state") or {},
     )
     _parse_cache[path] = session
     _cache_dirty = True
@@ -414,12 +390,13 @@ def filter_ignored(sessions: list, ignored: list = None) -> list:
 def _should_skip_ignored(path: str, provider_name: str, ignored: list) -> bool:
     """在完整解析前判断该文件是否落在被忽略目录内,用真实 cwd 判断(不误伤)。
     命中则可跳过通读大文件。注意:目录名 slug 有歧义且有时非路径编码,所以必须读 cwd,不能反推目录名。"""
+    prov = providers.get(provider_name)
     try:
-        st = os.stat(path)
-    except OSError:
+        mtime, size = prov.stat(path)
+    except (OSError, RuntimeError):
         return False
     cached = _parse_cache.get(path)
-    if cached and cached.mtime == st.st_mtime and cached.size == st.st_size and cached.cwd:
+    if cached and cached.mtime == mtime and cached.size == size and cached.cwd:
         return is_ignored(cached, ignored)
     cwd = _peek_cwd(path, provider_name)
     if not cwd:
@@ -482,6 +459,9 @@ def find_session(session_id: str, include_trash: bool = True) -> Session | None:
 def move_to_trash(session: Session) -> str:
     """把会话移入回收站,记录原始路径与来源工具以便恢复。返回回收站中的新路径。"""
     global _cache_dirty
+    prov = providers.get(session.provider)
+    if not prov.trashable:
+        raise RuntimeError(f"{prov.label} 会话没有可移动的文件,不进回收站(删除是硬删除)")
     td = config.trash_dir()
     td.mkdir(parents=True, exist_ok=True)
     dest = td / f"{session.session_id}.jsonl"
@@ -535,6 +515,15 @@ def delete_permanently(session: Session):
     _parse_cache.pop(session.path, None)
 
 
+def delete_external(session: Session):
+    """硬删除不进回收站的会话(库型来源,如 MiMoCode),走 provider 的官方删除命令。
+    不可恢复,调用方必须先取得用户明确确认。"""
+    global _cache_dirty
+    providers.get(session.provider).delete(session)
+    _parse_cache.pop(session.path, None)
+    _cache_dirty = True
+
+
 def empty_trash() -> int:
     n = 0
     for s in scan_trash():
@@ -547,6 +536,7 @@ def empty_trash() -> int:
 SORT_KEYS = {
     "time": (lambda s: s.mtime, True),        # (取值函数, 默认降序)
     "provider": (lambda s: s.provider, False),
+    "model": (lambda s: s.model.lower(), False),
     "project": (lambda s: s.project_label.lower(), False),
     "turns": (lambda s: s.total_turns, True),
     "size": (lambda s: s.size, True),
@@ -570,23 +560,16 @@ def matches(session: Session, query: str) -> bool:
         session.last_user_msg,
         session.last_assistant_msg,
         session.session_id,
+        session.model,
     ]).lower()
     return q in haystack
 
 
 def full_text_search(query: str, session: Session) -> bool:
-    """在整个 jsonl 文件里搜(慢,按需触发)。"""
+    """在会话全文里搜(慢,按需触发)。实现由 provider 提供:文件型扫文件,库型查库。"""
     if not query:
         return True
-    q = query.lower()
-    try:
-        with open(session.path, encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                if q in line.lower():
-                    return True
-    except OSError:
-        return False
-    return False
+    return providers.get(session.provider).search(session.path, query.lower())
 
 
 def read_transcript(session: Session, limit: int = 500) -> list[dict]:
@@ -612,7 +595,7 @@ def export_markdown(session: Session) -> str:
         "",
     ]
     for m in read_transcript(session, limit=10000):
-        who = "🧑 用户" if m["role"] == "user" else "🤖 Claude"
+        who = "🧑 用户" if m["role"] == "user" else f"🤖 {session.provider_label}"
         lines.append(f"## {who}")
         lines.append("")
         lines.append(m["text"])
@@ -637,10 +620,13 @@ def export_to_file(session: Session, dest_dir: str = "") -> str:
 
 # ---- 批量清理 ----
 def cleanup_targets(sessions: list = None) -> list:
-    """返回可清理的会话(空对话 + 孤儿会话)。不传则扫描全部。"""
+    """返回可清理的会话(空对话 + 孤儿会话)。不传则扫描全部。
+    只含可进回收站的会话:库型来源(如 MiMoCode)的删除是硬删除且不可恢复,
+    不放进批量清理里,避免误批量销毁。"""
     if sessions is None:
         sessions = scan_sessions(include_trash=False)
-    return [s for s in sessions if s.is_trivial or s.is_orphan]
+    return [s for s in sessions
+            if (s.is_trivial or s.is_orphan) and providers.get(s.provider).trashable]
 
 
 def batch_move_to_trash(sessions: list) -> tuple:
@@ -667,4 +653,3 @@ def daily_counts(sessions: list = None) -> list:
         day = datetime.fromtimestamp(s.mtime).strftime("%Y-%m-%d")
         c[day] += 1
     return [{"date": d, "count": c[d]} for d in sorted(c)]
-

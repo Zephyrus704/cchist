@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 const $ = (s) => document.querySelector(s);
-const state = { q: "", fulltext: false, sort: "time", reverse: true, trash: false, active: null, favoritesOnly: false };
+const state = { q: "", fulltext: false, sort: "time", reverse: true, trash: false, active: null, detail: null, favoritesOnly: false };
 let L = {};  // 语言文案,启动时从 /api/lang 载入
 
 function toast(msg) {
@@ -26,6 +26,7 @@ function applyStaticLabels() {
   $("#trashBtn").innerHTML = `${L.trash} <span id="trashCount" class="badge">0</span>`;
   $("#fulltextLabel").childNodes[1].textContent = " " + L.fulltext;
   $("#sortTime").textContent = L.sort_time;
+  $("#sortModel").textContent = L.sort_model;
   $("#sortProject").textContent = L.sort_project;
   $("#sortTurns").textContent = L.sort_turns;
   $("#sortSize").textContent = L.sort_size;
@@ -91,10 +92,11 @@ function cardHTML(s) {
   const tail = (s.last_user_msg && s.last_user_msg !== s.first_msg) ? s.last_user_msg : "";
   const title = tail ? `${esc(s.first_msg)}　→　${esc(tail)}` : esc(s.first_msg);
   const provTag = `<span class="tag prov prov-${s.provider}">${esc(s.provider_label)}</span>`;
+  const modelTag = s.model ? `<span class="tag model" title="${esc(s.model)}">${esc(s.model.split("/").pop())}</span>` : "";
   return `
   <div class="card ${s.is_trivial ? "trivial" : ""} ${state.active===s.session_id?"active":""}" id="card-${s.session_id}">
     <div class="card-top">
-      ${provTag}
+      ${provTag}${modelTag}
       <span class="card-proj">${esc(s.project_label)}</span>
       ${tags.join("")}
       <span class="card-meta">
@@ -113,6 +115,7 @@ async function showDetail(id) {
   document.querySelectorAll(".card").forEach(c => c.classList.remove("active"));
   $(`#card-${id}`)?.classList.add("active");
   const d = await api(`/api/session/${id}`);
+  state.detail = d;
   const det = $("#detail");
   det.classList.remove("empty");
   const favLabel = d.favorite ? L.faved : L.fav;
@@ -121,10 +124,10 @@ async function showDetail(id) {
        <button onclick="deleteS('${id}')">${L.delete_perm}</button>`
     : `<button onclick="toggleFav('${id}')">${favLabel}</button>
        <button onclick="exportS('${id}')">${L.export}</button>
-       <button onclick="trashS('${id}')">${L.to_trash}</button>`;
+       <button onclick="trashS('${id}')">${d.trashable ? L.to_trash : L.delete_perm}</button>`;
   det.innerHTML = `
     <h2>${esc(d.first_msg)}</h2>
-    <div class="detail-sub">${esc(d.provider_label)} · ${esc(d.short_path)} · ${d.session_id}</div>
+    <div class="detail-sub">${esc(d.provider_label)}${d.model ? " · " + esc(d.model) : ""} · ${esc(d.short_path)} · ${d.session_id}</div>
     <div class="detail-actions">${trashBtns}</div>
     <div class="resume-box">
       <code>${esc(d.resume_cmd)}</code>
@@ -140,7 +143,20 @@ async function showDetail(id) {
 }
 
 async function toggleFav(id) { const r = await api(`/api/session/${id}/favorite`, {method:"POST"}); toast(r.favorite?L.faved:L.fav); showDetail(id); loadList(); }
-async function trashS(id) { if(!confirm(L.confirm_trash)) return; await api(`/api/session/${id}/trash`, {method:"POST"}); toast(L.to_trash); state.active=null; $("#detail").className="detail empty"; $("#detail").innerHTML=`<div class="detail-placeholder">${L.select_hint}</div>`; loadList(); loadStats(); }
+async function trashS(id) {
+  const hard = state.detail && state.detail.session_id === id && !state.detail.trashable;
+  if (hard) {
+    if (!confirm(L.confirm_hard_delete)) return;
+    if (!confirm(L.confirm_hard_delete2)) return;
+    await api(`/api/session/${id}/trash?confirm=1`, {method:"POST"});
+    toast(L.hard_deleted);
+  } else {
+    if (!confirm(L.confirm_trash)) return;
+    await api(`/api/session/${id}/trash`, {method:"POST"});
+    toast(L.to_trash);
+  }
+  state.active=null; state.detail=null; $("#detail").className="detail empty"; $("#detail").innerHTML=`<div class="detail-placeholder">${L.select_hint}</div>`; loadList(); loadStats();
+}
 async function restoreS(id) { await api(`/api/session/${id}/restore`, {method:"POST"}); toast(L.restore); loadList(); loadStats(); }
 async function deleteS(id) { if(!confirm(L.confirm_delete)) return; await api(`/api/session/${id}`, {method:"DELETE"}); toast("OK"); loadList(); loadStats(); }
 function copyCmd(btn, cmd) { navigator.clipboard.writeText(cmd).then(()=>{ btn.textContent=L.copied; setTimeout(()=>btn.textContent=L.copy,1500); }); }

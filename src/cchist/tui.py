@@ -15,8 +15,15 @@ from textual.widgets.option_list import Option
 from textual.screen import ModalScreen, Screen
 from rich.text import Text
 
-from . import config, core, resume
+from . import config, core, providers, resume
 from .i18n import t, lang
+from .i18n import t as t_
+
+
+
+def _short_model(m: str) -> str:
+    """列表里只显示模型名末段(去掉 anthropic/、ppio/pa/ 等网关前缀),完整名见预览面板。"""
+    return m.rsplit("/", 1)[-1] if m else "-"
 
 
 class ConfirmScreen(ModalScreen):
@@ -74,6 +81,9 @@ class PreviewPanel(Static):
         t.append(f"{s.cwd or '(未知)'}\n\n")
         t.append("会话 ID\n", style="bold cyan")
         t.append(f"{s.session_id}\n\n")
+        if s.model:
+            t.append(f"{t_('col_model')}\n", style="bold cyan")
+            t.append(f"{s.model}\n\n")
         t.append("轮数 / 大小 / 更新\n", style="bold cyan")
         t.append(f"用户 {s.user_turns} · 助手 {s.assistant_turns} · {s.size_str} · {s.mtime_str}\n\n")
         t.append("首句(用户)\n", style="bold green")
@@ -190,7 +200,7 @@ class CChistApp(App):
     favorites_only = reactive(False)
 
     # 排序状态
-    COLUMN_SORT = {1: "time", 2: "provider", 3: "project", 4: "turns", 5: "size"}  # 列索引 -> 排序键
+    COLUMN_SORT = {1: "time", 2: "provider", 3: "model", 4: "project", 5: "turns", 6: "size"}  # 列索引 -> 排序键
 
     def __init__(self):
         super().__init__()
@@ -216,6 +226,7 @@ class CChistApp(App):
         table.add_column("", key="mark", width=2)
         table.add_column(t("col_time") + " ▼", key="time", width=11)
         table.add_column(t("col_provider"), key="provider", width=7)
+        table.add_column(t("col_model"), key="model", width=18)
         table.add_column(t("col_project"), key="project", width=16)
         table.add_column(t("col_turns"), key="turns", width=7)
         table.add_column(t("col_size"), key="size", width=6)
@@ -273,7 +284,7 @@ class CChistApp(App):
         """在表头显示当前排序列和方向箭头。"""
         table = self.query_one("#table", DataTable)
         arrow = "▼" if self.sort_reverse else "▲"
-        labels = {"time": t("col_time"), "provider": t("col_provider"),
+        labels = {"time": t("col_time"), "provider": t("col_provider"), "model": t("col_model"),
                   "project": t("col_project"), "turns": t("col_turns"), "size": t("col_size")}
         for col_key, name in labels.items():
             col = table.columns.get(col_key)
@@ -311,6 +322,7 @@ class CChistApp(App):
                 mark,
                 Text(s.mtime_str, style=style),
                 Text(s.provider_label, style=style or prov_color),
+                Text(_short_model(s.model), style=style or "cyan"),
                 Text(s.project_label[:16], style=style or "green"),
                 turns,
                 Text(s.size_str, style=style),
@@ -328,7 +340,7 @@ class CChistApp(App):
         mode = "🗑 回收站" if self.view_trash else "会话列表"
         ft = " · 全文搜索" if self.fulltext_mode else ""
         fav = " · " + t("favorites_only") if self.favorites_only and not self.view_trash else ""
-        sort_name = {"time": "时间", "provider": "来源", "project": "项目", "turns": "轮数", "size": "大小"}[self.sort_key]
+        sort_name = {"time": "时间", "provider": "来源", "model": "模型", "project": "项目", "turns": "轮数", "size": "大小"}[self.sort_key]
         arrow = "↓" if self.sort_reverse else "↑"
         n = len(self.filtered)
         total = len(self.all_sessions)
@@ -516,6 +528,27 @@ class CChistApp(App):
             self.push_screen(ConfirmScreen(
                 f"[bold red]彻底删除?此操作不可恢复![/bold red]\n\n{s.first_msg[:60]}", do))
         else:
+            prov = providers.get(s.provider)
+            if not prov.trashable:
+                # 库型会话(如 MiMoCode)删除走官方命令、无回收站:两次确认后再执行
+                def do_hard():
+                    try:
+                        core.delete_external(s)
+                        self.notify(t("hard_deleted"))
+                        self.reload()
+                    except RuntimeError as e:
+                        self.notify(str(e), severity="error")
+
+                def do_first():
+                    self.push_screen(ConfirmScreen(
+                        f"[bold red]{t('confirm_hard_delete2')}[/bold red]\n\n"
+                        f"{s.project_label} · {s.first_msg[:60]}", do_hard))
+
+                self.push_screen(ConfirmScreen(
+                    f"[bold red]{t('confirm_hard_delete', label=prov.label)}[/bold red]\n\n"
+                    f"{s.project_label} · {s.user_turns}/{s.assistant_turns} 轮\n{s.first_msg[:60]}", do_first))
+                return
+
             def do():
                 try:
                     core.move_to_trash(s)
@@ -557,7 +590,7 @@ class CChistApp(App):
             self.action_restore()
             return
         target_dir = s.cwd if s.cwd_exists else os.path.expanduser("~")
-        resume.write_signal(target_dir, s.session_id, s.provider)
+        resume.write_signal(target_dir, s.session_id, s.provider, s.resume_state)
         self.exit(message="resume")
 
     def action_peek(self):
@@ -571,7 +604,7 @@ class CChistApp(App):
             return
         target_dir = s.cwd if s.cwd_exists else os.path.expanduser("~")
         with self.suspend():
-            ok, info = resume.run_here(target_dir, s.session_id, s.provider)
+            ok, info = resume.run_here(target_dir, s.session_id, s.provider, s.resume_state)
         if not ok:
             self.notify(info, severity="error")
         else:
@@ -586,7 +619,7 @@ class CChistApp(App):
             self.notify("回收站里的会话先按 r 恢复", severity="warning")
             return
         target_dir = s.cwd if s.cwd_exists else os.path.expanduser("~")
-        ok, msg = resume.open_in_new_terminal(target_dir, s.session_id, s.provider)
+        ok, msg = resume.open_in_new_terminal(target_dir, s.session_id, s.provider, s.resume_state)
         self.notify(msg, timeout=6, severity="information" if ok else "error")
 
     def action_export(self):
@@ -620,4 +653,3 @@ class CChistApp(App):
         self.push_screen(ConfirmScreen(
             f"批量清理?将把以下会话移入回收站(可恢复):\n\n"
             f"· 空对话 {n_trivial} 个\n· 孤儿会话(目录已删) {n_orphan} 个\n共 {len(targets)} 个", do))
-

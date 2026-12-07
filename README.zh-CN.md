@@ -2,13 +2,13 @@
 
 ![Python](https://img.shields.io/badge/python-3.9+-blue) ![License](https://img.shields.io/badge/license-MIT-green)
 
-> 一处浏览、搜索、**回溯**你所有的 AI 编程会话 —— 同时支持 Claude Code 和 Codex。
+> 一处浏览、搜索、**回溯**你所有的 AI 编程会话 —— 同时支持 Claude Code、Codex 和 MiMoCode。
 
 [English →](README.md)
 
 Claude Code 和 Codex 会把每次对话散落在各自的项目目录里
-（`~/.claude/projects/…`、`~/.codex/sessions/…`）。时间一长就无从翻起：
-`--resume` 只显示自动生成的标题，会话又分散在十几个目录中。
+（`~/.claude/projects/…`、`~/.codex/sessions/…`），MiMoCode 则集中存在本地数据库中。
+时间一长就无从翻起：`--resume` 只显示自动生成的标题，会话又分散在十几个目录中。
 
 **cchist** 把它们全部拉平到一个界面：按标题或全文搜索、看首末句和轮数、
 一键回到任意会话（自动切回原目录并 resume）、安全清理临时对话。
@@ -24,11 +24,11 @@ Claude Code 和 Codex 会把每次对话散落在各自的项目目录里
 
 | | |
 |---|---|
-| 🔀 **多 agent** | 统一管理 **Claude Code** 和 **Codex** 的会话 |
+| 🔀 **多 agent** | 统一管理 **Claude Code**、**Codex** 和 **MiMoCode** 的会话 |
 | 🗂 **跨项目** | 所有目录拉平到一处，按时间/来源/项目/轮数/大小排序 |
 | 🔍 **搜索** | 过滤标题/路径/首末句，或全文检索对话正文 |
-| ↩️ **无缝回溯** | 回车在原目录执行 `claude --resume` / `codex resume` |
-| 🗑 **安全删除** | 先进回收站可恢复；空对话/孤儿会话自动标记 |
+| ↩️ **无缝回溯** | 回车在原目录执行 `claude --resume` / `codex resume` / `mimo --session` |
+| 🗑 **安全删除** | 先进回收站可恢复；空对话/孤儿会话自动标记。MiMoCode 会话无回收站，走 `mimo session delete` 硬删除(双重确认) |
 | 🧹 **批量清理** | 一键把所有空/孤儿会话移入回收站 |
 | ⬇️ **导出** | 把对话导出为 Markdown |
 | 📊 **统计** | 网页端概览：每日对话量趋势、项目分布 |
@@ -57,8 +57,13 @@ git clone https://github.com/Zephyrus704/cchist.git && cd cchist && pip install 
 cchist              # 终端界面(默认)
 cchist web          # 网页界面(自动开浏览器)
 cchist --rebuild-cache   # 清空并重建解析缓存(列表看起来不对时用)
+cchist weekly --project os-animation-autotest --project flash-test-model --project tace_agent
 cchist --help
 ```
+
+`cchist weekly` 只读取本机 Claude/Codex 会话，按上一完整工作周整理证据、每日材料和
+`总结提示词.md`，不调用模型、不自动推算工时。生成目录后，把提示词交给 Claude 或 Codex
+继续生成 `每日填报.md` 和 `证据说明.md`；可重复 `--project`，也可用 `--week YYYY-MM-DD`。
 
 ### TUI 快捷键
 
@@ -97,12 +102,16 @@ cchist --help
 
 - **Claude Code** — `~/.claude/projects/<目录>/<session-id>.jsonl`
 - **Codex** — `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`
+- **MiMoCode** — `~/.local/share/mimocode/mimocode.db`(SQLite,会话集中在库里)
 
 cchist 只读它们。`providers.py` 里的 `Provider` 抽象封装了每个工具的
 存储位置、格式和 resume 命令，其余(回收站/搜索/排序/导出/UI)全部与工具无关。
-可用 `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 覆盖存储位置。
+可用 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`MIMOCODE_DB` 覆盖存储位置。
+MiMoCode 的库型会话没有单个文件可移动，因此不进回收站:删除走官方
+`mimo session delete`,是不可恢复的硬删除,界面上会双重确认。
 
-cchist **不修改**任何对话文件，只做移动/删除，且删除先进回收站。
+cchist **不修改**任何对话文件(对 MiMoCode 库严格只读,删除也是通过官方 CLI),
+删除 Claude/Codex 会话先进回收站。
 
 已解析的会话元数据会缓存到 `~/.claude/.cchist_cache.json`(按文件 mtime + 大小做键)，
 之后启动只重读新增/变动的会话——数 GB 记录从 11 秒启动降到一秒内。被忽略的目录

@@ -23,6 +23,7 @@ STRINGS = {
     # 列
     "col_time": ("时间", "Time"),
     "col_provider": ("来源", "Source"),
+    "col_model": ("模型", "Model"),
     "col_project": ("项目", "Project"),
     "col_turns": ("轮", "Turns"),
     "col_size": ("大小", "Size"),
@@ -82,6 +83,12 @@ STRINGS = {
         "Clean up? These sessions will be moved to trash (recoverable):",
     ),
     "confirm_empty_trash": ("清空回收站?所有文件将被彻底删除!", "Empty trash? All files permanently deleted!"),
+    # 硬删除(库型会话,如 MiMoCode:没有文件可进回收站,走官方命令删除且不可恢复)
+    "confirm_hard_delete": (
+        "{label} 会话删除是硬删除:不进回收站、不可恢复!将调用官方命令删除。",
+        "Deleting a {label} session is permanent: no trash, cannot be undone! Its official CLI will be used."),
+    "confirm_hard_delete2": ("再次确认:永久删除此会话?", "Confirm again: permanently delete this session?"),
+    "hard_deleted": ("已永久删除", "Deleted permanently"),
     "n_empty": ("空对话 {n} 个", "{n} empty"),
     "n_orphan": ("孤儿会话(目录已删) {n} 个", "{n} orphaned (dir deleted)"),
     "n_total": ("共 {n} 个", "{n} total"),

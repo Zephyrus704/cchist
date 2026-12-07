@@ -12,7 +12,7 @@ def test_signal_roundtrip(tmp_path, monkeypatch):
     resume.clear_signal()
     assert resume.consume_signal() is None
     resume.write_signal("/home/u/proj", "sid-1", "codex")
-    assert resume.consume_signal() == ("/home/u/proj", "sid-1", "codex")
+    assert resume.consume_signal() == ("/home/u/proj", "sid-1", "codex", {})
     # 消费后即清除
     assert resume.consume_signal() is None
 
@@ -22,7 +22,7 @@ def test_signal_default_provider(tmp_path, monkeypatch):
     sig = resume.signal_file()
     with open(sig, "w", encoding="utf-8") as f:
         f.write("/home/u/proj\nsid-2\n")  # 旧格式:无 provider 行
-    assert resume.consume_signal() == ("/home/u/proj", "sid-2", "claude")
+    assert resume.consume_signal() == ("/home/u/proj", "sid-2", "claude", {})
 
 
 # ---- 终端探测 ----
@@ -84,6 +84,21 @@ def test_run_here_ok(monkeypatch, tmp_path):
     assert ok and rc == 0
     assert calls["argv"] == ["/usr/bin/claude", "--resume", "sid-1"]
     assert calls["cwd"] == str(tmp_path)
+
+
+def test_run_here_preserves_claude_bypass(monkeypatch, tmp_path):
+    calls = {}
+    monkeypatch.setattr(shutil, "which", lambda c: f"/usr/bin/{c}")
+    monkeypatch.setattr(subprocess, "call", lambda argv, cwd=None: calls.setdefault("argv", argv) or 0)
+    ok, _ = resume.run_here(str(tmp_path), "sid-1", "claude", {"permission_mode": "bypassPermissions"})
+    assert ok
+    assert calls["argv"] == ["/usr/bin/claude", "--resume", "sid-1", "--dangerously-skip-permissions"]
+
+
+def test_signal_preserves_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    resume.write_signal("/work", "sid", "claude", {"permission_mode": "bypassPermissions"})
+    assert resume.consume_signal() == ("/work", "sid", "claude", {"permission_mode": "bypassPermissions"})
 
 
 def test_run_here_missing_tool(monkeypatch, tmp_path):

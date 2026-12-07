@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.6.0] - 2026-12-07
+
+MiMoCode sessions join the list, and injected noise no longer pollutes previews and turn counts.
+
+### Added
+- **MiMoCode support** — scans `~/.local/share/mimocode/mimocode.db` (SQLite, opened read-only; `MIMOCODE_DB` overridable) and unifies those sessions with Claude Code and Codex in one list. Resume runs `mimo --session <id>` in the original directory; export / search / favorites work as usual.
+- `Provider` hooks for DB-backed sessions (`stat` / `exists` / `peek_cwd` / `search` / `session_id` / `delete`), so the core layer no longer assumes one session = one file. File-based providers keep the old defaults.
+- **Hard delete for sessions without a trashable file** — `d` on a MiMoCode session calls `mimo session delete` behind a double confirmation (TUI and web; the web API refuses without an explicit `confirm`). Such sessions never enter batch cleanup.
+- **Weekly work-log bundle** (previously unreleased) — `cchist weekly` collects the last full work week from Claude/Codex transcripts into a local, traceable evidence bundle for timesheet reporting; no model calls, secrets redacted. See `docs/weekly-report-prompt.zh-CN.md`.
+- **Permission-state replay on resume** (previously unreleased) — a session's Claude `permissionMode` / Codex approval & sandbox policy is restored when you resume it (`--permission-mode`, `--sandbox`, …).
+
+### Fixed
+- **First / last message no longer shows injected system text** — `# AGENTS.md instructions`, Codex host-protocol markers (`>>> …`, `Host notice:`, `Reviewed Codex session id:`, …) and Claude `isMeta` / `isCompactSummary` records (skill bodies, safety-classifier notices) are excluded from previews, turn counts and transcripts.
+- Sessions driven by host protocols (no real user input but substantial assistant output) are no longer flagged as empty conversations and swept by batch cleanup.
+
 ## [0.5.0] - 2026-09-29
 
 Performance: stay fast on huge histories (thousands of sessions / multiple GB).

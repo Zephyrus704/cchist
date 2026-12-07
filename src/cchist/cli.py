@@ -22,6 +22,13 @@ def main(argv=None) -> int:
     web.add_argument("--port", type=int, default=8770, help="端口(默认 8770)")
     web.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
 
+    weekly = sub.add_parser("weekly", help="整理上一完整工作周的本地会话材料")
+    weekly.add_argument("--week", help="周一日期，默认上一完整工作周")
+    weekly.add_argument("--timezone", default="Asia/Shanghai")
+    weekly.add_argument("--project", action="append", default=[], help="项目目录或项目名，可重复")
+    weekly.add_argument("--output", help="新输出目录；已存在则拒绝覆盖")
+    weekly.add_argument("--no-git", action="store_true")
+
     args = parser.parse_args(argv)
 
     if args.rebuild_cache:
@@ -33,6 +40,19 @@ def main(argv=None) -> int:
     if args.command == "web":
         from .web.server import run_web
         return run_web(host=args.host, port=args.port, open_browser=not args.no_browser)
+
+    if args.command == "weekly":
+        from .weekly import main as weekly_main
+        forwarded = ["--timezone", args.timezone]
+        if args.week:
+            forwarded += ["--week", args.week]
+        for project in args.project:
+            forwarded += ["--project", project]
+        if args.output:
+            forwarded += ["--output", args.output]
+        if args.no_git:
+            forwarded.append("--no-git")
+        return weekly_main(forwarded)
 
     # 默认:TUI。TUI 退出后若写了 resume 信号,在这里执行(execvp 接管终端)。
     resume.clear_signal()
