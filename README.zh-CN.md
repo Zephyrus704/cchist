@@ -61,7 +61,7 @@ cchist weekly --project os-animation-autotest --project flash-test-model --proje
 cchist --help
 ```
 
-`cchist weekly` 只读取本机 Claude/Codex 会话，按上一完整工作周整理证据、每日材料和
+`cchist weekly` 只读取本机 Claude/Codex/MiMoCode 会话，按上一完整工作周整理证据、每日材料和
 `总结提示词.md`，不调用模型、不自动推算工时。生成目录后，把提示词交给 Claude 或 Codex
 继续生成 `每日填报.md` 和 `证据说明.md`；可重复 `--project`，也可用 `--week YYYY-MM-DD`。
 

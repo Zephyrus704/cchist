@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.1] - 2026-12-07
+
+### Added
+- **`cchist weekly` now covers MiMoCode sessions** — the work-week evidence bundle collects from `mimocode.db` (read-only) alongside Claude and Codex, with the same real-user-input filtering, time-window selection and project filters. Evidence origins are recorded as `mimo://<session-id>#<n>`, so every line stays traceable back to the database record.
+
 ## [0.6.0] - 2026-12-07
 
 MiMoCode sessions join the list, and injected noise no longer pollutes previews and turn counts.

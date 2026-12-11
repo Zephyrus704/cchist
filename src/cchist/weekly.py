@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: MIT
-"""整理本机 Claude/Codex 会话为可追溯的周报材料，不调用模型或网络。"""
+"""整理本机 Claude/Codex/MiMoCode 会话为可追溯的周报材料，不调用模型或网络。"""
 from __future__ import annotations
 
 import argparse
 from collections import Counter
 from dataclasses import asdict, dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -107,20 +108,22 @@ def _timestamp(record: dict):
     return parsed if parsed.tzinfo else None
 
 
-def _session_id(path: Path, provider: str):
+def _session_id(path, provider: str):
     return core._session_id_from_path(str(path), provider)
 
 
 def discover():
+    """返回 (provider, path) 列表。path 一律保持字符串形态:MiMo 的 "mimo://ses_…"
+    伪路径不能过 Path(),否则双斜杠被抹平,会话 id 就对不上了。"""
     paths = set()
     for provider in providers.ALL:
         for path in provider.scan():
-            paths.add((provider.name, Path(path)))
+            paths.add((provider.name, str(path)))
         if provider.name == "codex":
             archive = provider.root() / "archived_sessions"
             if archive.is_dir():
-                paths.update((provider.name, path) for path in archive.rglob("*.jsonl"))
-    return sorted(paths, key=lambda item: (item[0], str(item[1])))
+                paths.update((provider.name, str(path)) for path in archive.rglob("*.jsonl"))
+    return sorted(paths, key=lambda item: (item[0], item[1]))
 
 
 def _project_selected(cwd: str, selectors: list[str]):
@@ -140,12 +143,76 @@ def _project_selected(cwd: str, selectors: list[str]):
     return False
 
 
-def read_session(provider: str, path: Path, begin: datetime, end: datetime, selectors: list[str], stats: Counter, warnings: list[str]):
+def _make_evidence(kind, text, timestamp, sid, cwd, provider, origin_path, position, tz):
+    rendered, truncated = clipped(text, 2500)
+    digest = hashlib.sha256(f"{kind}\0{rendered}".encode()).hexdigest()[:12]
+    local = timestamp.astimezone(tz)
+    return Evidence(
+        id=f"E-{digest}-{position}", timestamp=local.isoformat(),
+        day=local.date().isoformat(), provider=provider,
+        session_id=sid, project=cwd or "(未知项目)", kind=kind, text=rendered,
+        truncated=truncated,
+        origins=[{"path": str(origin_path), "line": position, "provider": provider, "session_id": sid}],
+    )
+
+
+def _read_mimo_session(path: str, begin, end, selectors, stats, warnings):
+    """MiMo 会话在 SQLite 库里而非文件:只读查询 message/part 取文本证据。
+    与文件管线同一套过滤(真实用户输入、时间窗、项目筛选)与证据形态。"""
+    result = []
+    sid = providers._mimo_sid(path)
+    try:
+        con = providers._mimo_connect()
+    except OSError as exc:
+        warnings.append(f"会话读取失败：{path}：{type(exc).__name__}")
+        stats["sessions_scanned"] += 1
+        return result
+    try:
+        row = con.execute("SELECT directory FROM session WHERE id=?", (sid,)).fetchone()
+        cwd = (row[0] or "") if row else ""
+        rows = con.execute(
+            "SELECT m.data, p.data, p.time_created FROM message m"
+            " JOIN part p ON p.message_id = m.id"
+            " WHERE m.session_id=? AND m.agent_id='main'"
+            " AND json_extract(p.data, '$.type')='text'"
+            " ORDER BY p.time_created, p.id", (sid,)).fetchall()
+    except sqlite3.Error as exc:
+        warnings.append(f"会话读取失败：{path}：{type(exc).__name__}")
+        stats["sessions_scanned"] += 1
+        return result
+    finally:
+        con.close()
+    for index, (raw_msg, raw_part, ms) in enumerate(rows, 1):
+        try:
+            role = json.loads(raw_msg).get("role")
+            part = json.loads(raw_part)
+        except (json.JSONDecodeError, TypeError):
+            stats["invalid_json"] += 1
+            continue
+        text = part.get("text") or ""
+        if part.get("synthetic") or role not in ("user", "assistant"):
+            continue
+        if role == "user" and not _real_user(text):
+            continue
+        timestamp = datetime.fromtimestamp(ms / 1000, timezone.utc) if ms else None
+        if timestamp is None or not begin <= timestamp < end:
+            continue
+        if not _project_selected(cwd, selectors):
+            continue
+        result.append(_make_evidence(role, text, timestamp, sid, cwd, "mimo",
+                                     f"{path}#{index}", index, begin.tzinfo))
+    stats["sessions_scanned"] += 1
+    return result
+
+
+def read_session(provider: str, path, begin: datetime, end: datetime, selectors: list[str], stats: Counter, warnings: list[str]):
+    if provider == "mimo":
+        return _read_mimo_session(str(path), begin, end, selectors, stats, warnings)
     result = []
     sid = _session_id(path, provider)
     cwd = ""
     try:
-        with path.open(encoding="utf-8", errors="ignore") as stream:
+        with Path(path).open(encoding="utf-8", errors="ignore") as stream:
             for line_number, line in enumerate(stream, 1):
                 try:
                     record = json.loads(line)
@@ -163,14 +230,8 @@ def read_session(provider: str, path: Path, begin: datetime, end: datetime, sele
                 if not _project_selected(cwd, selectors):
                     continue
                 for kind, text in _parts(provider, record):
-                    rendered, truncated = clipped(text, 2500)
-                    digest = hashlib.sha256(f"{kind}\0{rendered}".encode()).hexdigest()[:12]
-                    result.append(Evidence(
-                        id=f"E-{digest}-{line_number}", timestamp=timestamp.astimezone(begin.tzinfo).isoformat(),
-                        day=timestamp.astimezone(begin.tzinfo).date().isoformat(), provider=provider,
-                        session_id=sid, project=cwd or "(未知项目)", kind=kind, text=rendered,
-                        truncated=truncated, origins=[{"path": str(path), "line": line_number, "provider": provider, "session_id": sid}],
-                    ))
+                    result.append(_make_evidence(kind, text, timestamp, sid, cwd, provider,
+                                                path, line_number, begin.tzinfo))
     except (OSError, UnicodeError) as exc:
         warnings.append(f"会话读取失败：{path}：{type(exc).__name__}")
     stats["sessions_scanned"] += 1
@@ -247,7 +308,7 @@ def write_bundle(output: Path, items: list[Evidence], commits: list[dict], begin
     daily = {day: len(by_day.get(day, [])) for day in [(begin.date() + timedelta(days=i)).isoformat() for i in range(5)]}
     metadata = {"week_start": begin.date().isoformat(), "week_end_exclusive": end.date().isoformat(), "timezone": str(begin.tzinfo), "projects_filter": selectors, "stats": dict(stats), "daily": daily, "evidence_count": len(items), "git_commit_count": len(commits), "warnings": warnings, "generated_at": datetime.now(begin.tzinfo).isoformat()}
     (output / "manifest.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (output / "README.md").write_text("\n".join([f"# 周报材料 {begin.date()}—{end.date() - timedelta(days=1)}", "", f"证据：{len(items)}条；Git补充：{len(commits)}条；警告：{len(warnings)}项。", "", "本目录仅整理本机 Claude/Codex 记录，未调用模型；助手自述不是单独的完成证明。", "", "## 产物", "", "- session_index.md：按会话定位；days/：逐日证据；evidence.jsonl：结构化证据。", "- 总结提示词.md：交给 Claude/Codex 生成每日填报.md和证据说明.md。", "- 工时必须由本人确认，不按在线时长、Token或消息数量推算。", "", "## 警告", ""] + [f"- {w}" for w in warnings] + (["- 无读取错误。"] if not warnings else [])) + "\n", encoding="utf-8")
+    (output / "README.md").write_text("\n".join([f"# 周报材料 {begin.date()}—{end.date() - timedelta(days=1)}", "", f"证据：{len(items)}条；Git补充：{len(commits)}条；警告：{len(warnings)}项。", "", "本目录仅整理本机 Claude/Codex/MiMoCode 记录，未调用模型；助手自述不是单独的完成证明。", "", "## 产物", "", "- session_index.md：按会话定位；days/：逐日证据；evidence.jsonl：结构化证据。", "- 总结提示词.md：交给 Claude/Codex 生成每日填报.md和证据说明.md。", "- 工时必须由本人确认，不按在线时长、Token或消息数量推算。", "", "## 警告", ""] + [f"- {w}" for w in warnings] + (["- 无读取错误。"] if not warnings else [])) + "\n", encoding="utf-8")
     prompt = f"""# 每周工时填报总结
 
 请读取本目录，整理 {begin.date()} 至 {end.date() - timedelta(days=1)}（周一至周五）的工作。

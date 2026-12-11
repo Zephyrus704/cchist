@@ -72,7 +72,7 @@ cchist weekly --project os-animation-autotest --project flash-test-model --proje
 cchist --help
 ```
 
-`cchist weekly` creates a local, traceable work-week evidence bundle from Claude/Codex
+`cchist weekly` creates a local, traceable work-week evidence bundle from Claude/Codex/MiMoCode
 transcripts. It does not call a model or infer hours; pass `--project` repeatedly and
 give the generated `总结提示词.md` to Claude or Codex for the final report.
 
