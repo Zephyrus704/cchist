@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.7.1] - 2026-12-12
+
+### Fixed
+- **Declare `tzdata` as a dependency** — `cchist weekly` selects dates via IANA time zones, which minimal Linux containers and Windows don't ship; without the `tzdata` package `ZoneInfo("Asia/Shanghai")` raises `ZoneInfoNotFoundError`. This was also the root cause of the recurring CI failure since the weekly feature landed.
+
 ## [0.7.0] - 2026-12-12
 
 ### Added
