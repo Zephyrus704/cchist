@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.0] - 2026-12-12
+
+### Added
+- **Antigravity (`agy`) support** — scans `~/.gemini/antigravity-cli/conversations/*.db` (one SQLite file per conversation; `AGY_HOME` overridable) and unifies them with Claude Code, Codex and MiMoCode. Resume runs `agy --conversation <id>`. Transcripts decode the protobuf-encoded `steps` store (user text `f19`, assistant text `f20`), falling back to a longest-prose heuristic if the layout ever changes; tool-call steps are recognized and excluded from previews, transcripts and turn counts. Deleted sessions go to the recoverable trash as usual.
+- `cchist weekly` evidence now includes Antigravity conversations.
+
+### Fixed
+- Trash preserves each session's original file extension and can recover any session file type (it previously assumed `.jsonl`).
+
 ## [0.6.1] - 2026-12-07
 
 ### Added

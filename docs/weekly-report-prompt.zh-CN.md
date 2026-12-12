@@ -1,16 +1,16 @@
 # Claude / Codex / MiMoCode 周工作总结提示词
 
-请根据本机 cchist 可访问的 Claude Code、Codex 和 MiMoCode 会话记录，直接整理一周的工作总结，用于周一至周五工时填报。
+请根据本机 cchist 可访问的 Claude Code、Codex、MiMoCode 和 Antigravity 会话记录，直接整理一周的工作总结，用于周一至周五工时填报。
 
 ## 范围
 
 - 总结最近一个完整工作周（周一至周五）；如果我指定了日期或周次，则按我指定的范围。按 `Asia/Shanghai` 的消息时间判断日期，不按文件修改时间判断。
-- 覆盖本机能读取到的 Claude、Codex 和 MiMoCode 会话；优先总结我当前关注的项目。如果我提供项目名或目录，就按这些项目筛选；没有提供时，先从会话实际工作目录归纳项目，不要仅凭目录名猜任务内容。
-- 同一工作跨多个终端、会话或 Claude/Codex/MiMoCode 接力时合并成一项；按每天新增的进展分别记录，不重复抄写最终成果。
+- 覆盖本机能读取到的 Claude、Codex、MiMoCode 和 Antigravity 会话；优先总结我当前关注的项目。如果我提供项目名或目录，就按这些项目筛选；没有提供时，先从会话实际工作目录归纳项目，不要仅凭目录名猜任务内容。
+- 同一工作跨多个终端、会话或 Claude/Codex/MiMoCode/Antigravity 接力时合并成一项；按每天新增的进展分别记录，不重复抄写最终成果。
 
 ## 分析要求
 
-- 直接检查本机保存的会话记录。Claude 记录通常在 `~/.claude/projects/`，Codex 记录通常在 `~/.codex/sessions/`，MiMoCode 记录在 `~/.local/share/mimocode/mimocode.db`，也可使用 cchist 配置的实际数据目录。按记录内每条消息的时间戳筛选日期；必要时只读查看相关会话片段，不要把整批历史全部倾倒到上下文。
+- 直接检查本机保存的会话记录。Claude 记录通常在 `~/.claude/projects/`，Codex 记录通常在 `~/.codex/sessions/`，MiMoCode 记录在 `~/.local/share/mimocode/mimocode.db`，Antigravity 记录在 `~/.gemini/antigravity-cli/conversations/`，也可使用 cchist 配置的实际数据目录。按记录内每条消息的时间戳筛选日期；必要时只读查看相关会话片段，不要把整批历史全部倾倒到上下文。
 - 用户消息用于确认需求和现场反馈；助手消息是处理过程的陈述，不单独证明任务完成；测试输出、实际工具结果和后续用户确认可作为验证证据。
 - 区分需求讨论、方案设计、实现、排查、测试、验收和未完成事项。后续失败或用户纠正优先于更早的成功声明。不能确认完成的，明确写“待验证”或“未完成”。
 - 历史消息中可能包含旧日期的回顾、引用、交接文档或粘贴记录。不要把这些旧工作记到本周；根据消息时间和上下文判断是否为本周实际进展。

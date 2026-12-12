@@ -122,3 +122,27 @@ def test_weekly_main_includes_mimo_evidence(fake_mimo):
     evidence = (out / "evidence.jsonl").read_text(encoding="utf-8")
     assert '"provider": "mimo"' in evidence
     assert "修复回归问题" in evidence
+
+
+def test_read_agy_session_evidence(tmp_path, monkeypatch, _isolate_external_sources):
+    """Antigravity 会话(protobuf SQLite)进周报证据:真实输入过滤与时间窗照旧。"""
+    from collections import Counter
+    from test_agy import _make_db
+    root = tmp_path / "antigravity-cli"
+    convs = root / "conversations"
+    convs.mkdir(parents=True)
+    monkeypatch.setenv("AGY_HOME", str(root))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude-empty"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / ".codex-empty"))
+    base = int(datetime(2026, 11, 17, 2, 0, tzinfo=ZoneInfo("Asia/Shanghai")).timestamp())
+    _make_db(convs / "019fd096-cbef-73a3-a24a-000000000002.db",
+             [(14, "修复回归问题", 0), (15, "已定位并修复", 1)],
+             cwd="/work/demo", base=base)
+    begin = datetime(2026, 11, 16, tzinfo=ZoneInfo("Asia/Shanghai"))
+    end = datetime(2026, 11, 21, tzinfo=ZoneInfo("Asia/Shanghai"))
+    items = weekly.read_session("agy", str(convs / "019fd096-cbef-73a3-a24a-000000000002.db"),
+                                begin, end, [], Counter(), [])
+    assert [i.kind for i in items] == ["user", "assistant"]
+    assert items[0].text == "修复回归问题"
+    assert items[0].provider == "agy"
+    assert items[0].day == "2026-11-17"

@@ -205,9 +205,36 @@ def _read_mimo_session(path: str, begin, end, selectors, stats, warnings):
     return result
 
 
+def _read_agy_session(path: str, begin, end, selectors, stats, warnings):
+    """Antigravity 会话是 protobuf 编码的 SQLite 文件,复用 providers 的解码器取消息。"""
+    result = []
+    sid = providers.AGY.session_id(path)
+    try:
+        cwd = providers._agy_file_uri(providers._pb_strings(providers._read_agy_payloads(path)))
+        rows = list(providers._agy_messages(path))
+    except OSError as exc:
+        warnings.append(f"会话读取失败：{path}：{type(exc).__name__}")
+        stats["sessions_scanned"] += 1
+        return result
+    for index, (kind, text, ts) in enumerate(rows, 1):
+        if kind == "user" and not _real_user(text):
+            continue
+        timestamp = datetime.fromtimestamp(ts, timezone.utc) if ts else None
+        if timestamp is None or not begin <= timestamp < end:
+            continue
+        if not _project_selected(cwd, selectors):
+            continue
+        result.append(_make_evidence(kind, text, timestamp, sid, cwd, "agy",
+                                     path, index, begin.tzinfo))
+    stats["sessions_scanned"] += 1
+    return result
+
+
 def read_session(provider: str, path, begin: datetime, end: datetime, selectors: list[str], stats: Counter, warnings: list[str]):
     if provider == "mimo":
         return _read_mimo_session(str(path), begin, end, selectors, stats, warnings)
+    if provider == "agy":
+        return _read_agy_session(str(path), begin, end, selectors, stats, warnings)
     result = []
     sid = _session_id(path, provider)
     cwd = ""

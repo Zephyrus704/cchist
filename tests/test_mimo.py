@@ -49,7 +49,7 @@ def _add_message(db, sid, msg_id, role, texts, ts, agent="main", model=None, syn
 
 
 @pytest.fixture
-def fake_mimo(tmp_path, monkeypatch, _isolate_mimo):
+def fake_mimo(tmp_path, monkeypatch, _isolate_external_sources):
     """隔离的 MiMoCode 库 + 空的 claude/codex 目录,只让扫描看到 MiMo 会话。"""
     db = tmp_path / "mimocode.db"
     monkeypatch.setenv("MIMOCODE_DB", str(db))

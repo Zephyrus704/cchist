@@ -3,13 +3,13 @@
 ![Python](https://img.shields.io/badge/python-3.9+-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![tests](https://github.com/Zephyrus704/cchist/actions/workflows/tests.yml/badge.svg)
 
 > One place to browse, search and **resume** all your AI coding sessions —
-> across Claude Code, Codex and MiMoCode.
+> across Claude Code, Codex, MiMoCode and Antigravity.
 
 [中文说明 →](README.zh-CN.md)
 
 Claude Code and Codex scatter every conversation into per-project folders
-(`~/.claude/projects/…`, `~/.codex/sessions/…`), and MiMoCode keeps them all in
-one local database. Over time they become impossible to navigate: `--resume`
+(`~/.claude/projects/…`, `~/.codex/sessions/…`), MiMoCode keeps them in one local
+database, and Antigravity keeps one database file per conversation. Over time they become impossible to navigate: `--resume`
 only shows an auto-generated title, and the sessions are spread across a dozen
 directories.
 
@@ -34,10 +34,10 @@ Two frontends, one core:
 
 | | |
 |---|---|
-| 🔀 **Multi-agent** | Unifies **Claude Code**, **Codex** and **MiMoCode** sessions in one list |
+| 🔀 **Multi-agent** | Unifies **Claude Code**, **Codex**, **MiMoCode** and **Antigravity** sessions in one list |
 | 🗂 **Cross-project** | Every folder flattened into one view; sort by time / source / project / turns / size |
 | 🔍 **Search** | Filter by title / path / first & last message, or full-text scan the transcript |
-| ↩️ **Seamless resume** | Enter runs `claude --resume` / `codex resume` / `mimo --session` in the original directory |
+| ↩️ **Seamless resume** | Enter runs `claude --resume` / `codex resume` / `mimo --session` / `agy --conversation` in the original directory |
 | 🗑 **Safe delete** | Trash first (recoverable); empty & orphaned sessions auto-flagged. MiMoCode sessions have no trash — they are deleted via `mimo session delete` (permanent, double-confirmed) |
 | 🧹 **Batch cleanup** | Move all empty / orphaned sessions to trash at once |
 | ⬇️ **Export** | Export any conversation to Markdown |
@@ -72,7 +72,7 @@ cchist weekly --project os-animation-autotest --project flash-test-model --proje
 cchist --help
 ```
 
-`cchist weekly` creates a local, traceable work-week evidence bundle from Claude/Codex/MiMoCode
+`cchist weekly` creates a local, traceable work-week evidence bundle from Claude/Codex/MiMoCode/Antigravity
 transcripts. It does not call a model or infer hours; pass `--project` repeatedly and
 give the generated `总结提示词.md` to Claude or Codex for the final report.
 
@@ -117,6 +117,7 @@ Each tool stores sessions as JSONL with the working directory and every message:
 - **Claude Code** — `~/.claude/projects/<slug>/<session-id>.jsonl`
 - **Codex** — `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`
 - **MiMoCode** — `~/.local/share/mimocode/mimocode.db` (SQLite; sessions live in the database)
+- **Antigravity** — `~/.gemini/antigravity-cli/conversations/*.db` (one SQLite file per session)
 
 cchist only reads them. A small `Provider` abstraction (`providers.py`) knows
 each tool's location, format and resume command; everything else (trash, search,

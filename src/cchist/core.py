@@ -437,9 +437,11 @@ def scan_trash() -> list[Session]:
     sessions = []
     td = config.trash_dir()
     if td.exists():
-        for path in glob.glob(os.path.join(str(td), "*.jsonl")):
+        for path in glob.glob(os.path.join(str(td), "*")):
+            if not os.path.isfile(path) or path.endswith((".origin", ".provider")):
+                continue
             # 回收站里存了 .provider 旁文件记录来源工具
-            pv_file = td / (os.path.basename(path)[:-6] + ".provider")
+            pv_file = td / (os.path.splitext(os.path.basename(path))[0] + ".provider")
             pname = pv_file.read_text().strip() if pv_file.exists() else "claude"
             s = parse_session(path, in_trash=True, provider_name=pname)
             if s:
@@ -464,7 +466,8 @@ def move_to_trash(session: Session) -> str:
         raise RuntimeError(f"{prov.label} 会话没有可移动的文件,不进回收站(删除是硬删除)")
     td = config.trash_dir()
     td.mkdir(parents=True, exist_ok=True)
-    dest = td / f"{session.session_id}.jsonl"
+    # 保留原文件扩展名(.jsonl / .db),恢复时按 origin 旁文件原样放回
+    dest = td / f"{session.session_id}{os.path.splitext(session.path)[1]}"
     meta = td / f"{session.session_id}.origin"
     pv = td / f"{session.session_id}.provider"
     try:
@@ -487,7 +490,8 @@ def restore_from_trash(session: Session) -> str:
     if meta.exists():
         origin = meta.read_text().strip()
     else:
-        origin = str(providers.get(session.provider).root() / session.project_dir / f"{session.session_id}.jsonl")
+        ext = os.path.splitext(session.path)[1]
+        origin = str(providers.get(session.provider).root() / session.project_dir / f"{session.session_id}{ext}")
     os.makedirs(os.path.dirname(origin), exist_ok=True)
     try:
         shutil.move(session.path, origin)

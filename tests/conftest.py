@@ -6,10 +6,11 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _isolate_mimo(tmp_path, monkeypatch):
-    """默认把 MiMoCode 库指向不存在的文件,避免测试扫到真机上的会话。
-    MiMo 测试的 fake_mimo 夹具会覆盖此设置,指向自己的临时库。"""
+def _isolate_external_sources(tmp_path, monkeypatch):
+    """默认把 MiMoCode / Antigravity 等外部来源指向不存在的位置,避免测试扫到真机上的会话。
+    相关测试的 fake_mimo / fake_agy 夹具会覆盖此设置。"""
     monkeypatch.setenv("MIMOCODE_DB", str(tmp_path / "no-mimocode.db"))
+    monkeypatch.setenv("AGY_HOME", str(tmp_path / "no-agy-home"))
 
 
 def _write_session(projects_dir, project, session_id, cwd, messages):

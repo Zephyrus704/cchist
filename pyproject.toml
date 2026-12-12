@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cchist"
-version = "0.6.1"
-description = "Browse, search and resume your Claude Code, Codex & MiMoCode sessions — terminal TUI + web UI"
+version = "0.7.0"
+description = "Browse, search and resume your Claude Code, Codex, MiMoCode & Antigravity sessions — terminal TUI + web UI"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "Zephyrus704" }]
-keywords = ["claude", "claude-code", "codex", "mimocode", "cli", "tui", "conversation", "history", "resume"]
+keywords = ["claude", "claude-code", "codex", "mimocode", "antigravity", "cli", "tui", "conversation", "history", "resume"]
 classifiers = [
     "Environment :: Console",
     "License :: OSI Approved :: MIT License",

@@ -14,6 +14,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -661,7 +662,271 @@ MIMO = Provider(
     delete_fn=_mimo_delete,
 )
 
-ALL = [CLAUDE, CODEX, MIMO]
+# ---- Antigravity (agy) ----
+# 每个会话一个独立 SQLite 文件 ~/.gemini/antigravity-cli/conversations/<uuid>.db,
+# 文件即会话(文件型钩子全部走默认实现)。会话内容是 protobuf 编码的 steps 行:
+#   step_type 14=用户消息、15=助手回复;时间戳是 {秒,纳秒} 对;工作目录以 file:// URI 出现。
+# 这些字段号没有官方公开 schema,是按真实数据逆向的,agy 升级可能变——因此解析做两层:
+# 按已知字段路径精取,取不到再降级为"最长正文字符串"启发式,格式变了也尽量有内容。
+_AGY_STEP_USER = 14
+_AGY_STEP_ASSISTANT = 15
+_AGY_MODEL_RE = re.compile(r"^(gemini|claude|gpt|kimi|glm|sonnet|opus|qwen)[\w.-]*$", re.I)
+
+
+def _agy_root() -> Path:
+    return _env_dir("AGY_HOME", Path.home() / ".gemini" / "antigravity-cli")
+
+
+def _agy_scan() -> list:
+    return glob.glob(os.path.join(str(_agy_root() / "conversations"), "*.db"))
+
+
+def _agy_connect(path: str) -> sqlite3.Connection:
+    uri = "file:" + quote(str(path)) + "?mode=ro"
+    try:
+        return sqlite3.connect(uri, uri=True)
+    except sqlite3.OperationalError as e:
+        raise OSError(f"无法打开 Antigravity 会话库: {e}") from e
+
+
+def _pb_parse(buf: bytes) -> dict:
+    """极简 protobuf 解析:{字段号: [值...]}。值为 int(varint)或 bytes(len-delimited)。
+    只支持会话数据用到的两种 wire type;遇未知类型就停,宁可少解析也不错位。"""
+    fields: dict = {}
+    i, n = 0, len(buf)
+    while i < n:
+        tag, shift = 0, 0
+        while True:
+            if i >= n:
+                return fields
+            b = buf[i]
+            i += 1
+            tag |= (b & 0x7F) << shift
+            if not b & 0x80:
+                break
+            shift += 7
+        field_no, wire = tag >> 3, tag & 7
+        if wire == 0:
+            v, shift = 0, 0
+            while True:
+                if i >= n:
+                    return fields
+                b = buf[i]
+                i += 1
+                v |= (b & 0x7F) << shift
+                if not b & 0x80:
+                    break
+                shift += 7
+            fields.setdefault(field_no, []).append(v)
+        elif wire == 2:
+            ln, shift = 0, 0
+            while True:
+                if i >= n:
+                    return fields
+                b = buf[i]
+                i += 1
+                ln |= (b & 0x7F) << shift
+                if not b & 0x80:
+                    break
+                shift += 7
+            fields.setdefault(field_no, []).append(buf[i:i + ln])
+            i += ln
+        elif wire == 5:
+            i += 4
+        elif wire == 1:
+            i += 8
+        else:
+            break
+    return fields
+
+
+def _pb_strings(buf: bytes, depth: int = 0) -> list:
+    """递归收集 (路径, 文本)。路径是字段号链,如 "19.2"。
+
+    注意 protobuf 的"看起来像字符串"判定有陷阱:嵌套子消息的标签/长度字节
+    恰好落在可打印 ASCII 时(如长 URI 的情况),整段会被误认成字符串——所以
+    无论认不认成字符串都继续往里递归,宁可多解析一层。"""
+    out = []
+    for field_no, values in _pb_parse(buf).items():
+        for v in values:
+            if isinstance(v, bytes):
+                try:
+                    s = v.decode("utf-8")
+                except UnicodeDecodeError:
+                    s = None
+                if s and all(c.isprintable() or c in "\n\t" for c in s):
+                    out.append((str(field_no), s))
+                if depth < 3 and len(v) > 2:
+                    out.extend((f"{field_no}.{p}", x) for p, x in _pb_strings(v, depth + 1))
+    return out
+
+
+def _agy_ts(raw) -> float | None:
+    """时间戳子消息:{1: 秒, 2: 纳秒}。"""
+    if not raw or not isinstance(raw, bytes):
+        return None
+    sub = _pb_parse(raw)
+    sec = sub.get(1, [0])[0]
+    return sec + sub.get(2, [0])[0] / 1e9 if sec else None
+
+
+def _agy_longest_prose(strings: list) -> str:
+    """降级启发式:排除 ID/URI/键名类短字符串,取最长的正文。"""
+    best = ""
+    for _, s in strings:
+        t = s.strip()
+        if t.startswith(("file://", "<")) or t in ("sessionID",):
+            continue
+        if len(t) < 3 or t.startswith("chatcmpl_") or re.fullmatch(r"[A-Za-z0-9_-]{8,}", t):
+            continue
+        if len(t) > len(best):
+            best = t
+    return best
+
+
+def _agy_text(payload: bytes, role: str) -> str:
+    """正文提取:用户消息在 f19.f2/f3,助手正文在 f20.f1/f8。
+    助手的工具调用步只有 f20.f7(调用信封,无 f1/f8)——结构认识但没正文就返回空跳过,
+    不当成对话内容;只有整个结构对不上(schema 漂移)才降级为最长正文启发式。"""
+    top = _pb_parse(payload)
+    sub_msgs = top.get(19 if role == "user" else 20, [])
+    keys = (2, 3) if role == "user" else (1, 8)
+    candidates = []
+    for raw in sub_msgs:
+        if isinstance(raw, bytes):
+            sub = _pb_parse(raw)
+            candidates += [v.decode("utf-8", "ignore")
+                           for k in keys for v in sub.get(k, []) if isinstance(v, bytes)]
+    if candidates:
+        return max(candidates, key=len).strip().replace("\n", " ")
+    if sub_msgs:
+        return ""
+    return _agy_longest_prose(_pb_strings(payload)).strip().replace("\n", " ")
+
+
+def _agy_file_uri(strings: list) -> str:
+    """找 file:// URI 取工作目录。优先纯净匹配;带框字节污染的(如 "b@file://…")
+    作为兜底,避免消息正文里恰好提到 file:// 链接时被误当成 cwd。"""
+    fallback = ""
+    for _, s in strings:
+        if s.startswith("file://"):
+            return s[len("file://"):]
+        if not fallback and "file://" in s:
+            fallback = s[s.find("file://"):]
+    return fallback
+
+
+def _agy_messages(path: str):
+    """按 idx 顺序产出 (role, text, ts_float)。transcript 与 weekly 共用。"""
+    con = _agy_connect(path)
+    try:
+        rows = con.execute(
+            "SELECT idx, step_type, metadata, step_payload FROM steps ORDER BY idx").fetchall()
+    finally:
+        con.close()
+    for _idx, step_type, meta, payload in rows:
+        role = {_AGY_STEP_USER: "user", _AGY_STEP_ASSISTANT: "assistant"}.get(step_type)
+        if role is None or not payload:
+            continue
+        text = _agy_text(payload, role)
+        if not text:
+            continue
+        ts = _agy_ts(_pb_parse(meta).get(1, [None])[0]) if meta else None
+        yield role, text, ts
+
+
+def _agy_parse(path: str) -> dict:
+    first = last_user = last_assistant = ""
+    user_turns = assistant_turns = 0
+    cwd = _agy_file_uri(_pb_strings(_read_agy_payloads(path)))
+    for role, text, _ts in _agy_messages(path):
+        if role == "user":
+            if not _is_real_user_text(text):
+                continue
+            user_turns += 1
+            if not first:
+                first = text
+            last_user = text
+        else:
+            assistant_turns += 1
+            last_assistant = text
+    model = _agy_model(path)
+    return dict(cwd=cwd, first=first[:_MAX_PREVIEW], last_user=last_user[:_MAX_PREVIEW],
+                last_assistant=last_assistant[:_MAX_PREVIEW],
+                user_turns=user_turns, assistant_turns=assistant_turns, model=model,
+                resume_state={})
+
+
+def _read_agy_payloads(path: str) -> bytes:
+    """全部 step_payload 拼接,用于扫 file:// URI 等全局信息。"""
+    con = _agy_connect(path)
+    try:
+        return b"".join(b for (b,) in con.execute(
+            "SELECT step_payload FROM steps WHERE step_payload IS NOT NULL") if b)
+    finally:
+        con.close()
+
+
+def _agy_model(path: str) -> str:
+    """从元数据 blob 的字符串里认模型名(如 gemini-4-argon)。"""
+    con = _agy_connect(path)
+    try:
+        blobs = [b for (b,) in con.execute(
+            "SELECT data FROM executor_metadata WHERE data IS NOT NULL")
+            ] + [b for (b,) in con.execute(
+            "SELECT data FROM gen_metadata WHERE data IS NOT NULL")]
+    finally:
+        con.close()
+    for blob in blobs:
+        for _, s in _pb_strings(blob):
+            if _AGY_MODEL_RE.match(s):
+                return s
+    return ""
+
+
+def _agy_transcript(path: str, limit: int = 500) -> list:
+    msgs = []
+    for role, text, ts in _agy_messages(path):
+        if role == "user" and not _is_real_user_text(text):
+            continue
+        msgs.append({"role": role, "text": text,
+                     "ts": datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                     if ts else ""})
+        if len(msgs) >= limit:
+            break
+    return msgs
+
+
+def _agy_search(path: str, query_lower: str) -> bool:
+    needle = query_lower.encode("utf-8")
+    con = _agy_connect(path)
+    try:
+        for (blob,) in con.execute("SELECT step_payload FROM steps WHERE step_payload IS NOT NULL"):
+            if blob and needle in blob.lower():
+                return True
+    finally:
+        con.close()
+    return False
+
+
+def _agy_peek_cwd(path: str, max_lines: int = 200) -> str:
+    return _agy_file_uri(_pb_strings(_read_agy_payloads(path)))
+
+
+AGY = Provider(
+    name="agy", label="Antigravity",
+    root_fn=_agy_root,
+    scan_fn=_agy_scan,
+    parse_fn=_agy_parse,
+    transcript_fn=_agy_transcript,
+    resume_fn=lambda cwd, sid, state: ["agy", "--conversation", sid],
+    available_fn=lambda: (_agy_root() / "conversations").is_dir(),
+    peek_cwd_fn=_agy_peek_cwd,
+    search_fn=_agy_search,
+    session_id_fn=lambda p: os.path.splitext(os.path.basename(p))[0],
+)
+
+ALL = [CLAUDE, CODEX, MIMO, AGY]
 
 
 def get(name: str) -> Provider:

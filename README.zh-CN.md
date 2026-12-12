@@ -2,12 +2,13 @@
 
 ![Python](https://img.shields.io/badge/python-3.9+-blue) ![License](https://img.shields.io/badge/license-MIT-green)
 
-> 一处浏览、搜索、**回溯**你所有的 AI 编程会话 —— 同时支持 Claude Code、Codex 和 MiMoCode。
+> 一处浏览、搜索、**回溯**你所有的 AI 编程会话 —— 同时支持 Claude Code、Codex、MiMoCode 和 Antigravity。
 
 [English →](README.md)
 
 Claude Code 和 Codex 会把每次对话散落在各自的项目目录里
-（`~/.claude/projects/…`、`~/.codex/sessions/…`），MiMoCode 则集中存在本地数据库中。
+（`~/.claude/projects/…`、`~/.codex/sessions/…`），MiMoCode 集中存在本地数据库中，
+Antigravity 每个会话一个数据库文件。
 时间一长就无从翻起：`--resume` 只显示自动生成的标题，会话又分散在十几个目录中。
 
 **cchist** 把它们全部拉平到一个界面：按标题或全文搜索、看首末句和轮数、
@@ -24,10 +25,10 @@ Claude Code 和 Codex 会把每次对话散落在各自的项目目录里
 
 | | |
 |---|---|
-| 🔀 **多 agent** | 统一管理 **Claude Code**、**Codex** 和 **MiMoCode** 的会话 |
+| 🔀 **多 agent** | 统一管理 **Claude Code**、**Codex**、**MiMoCode** 和 **Antigravity** 的会话 |
 | 🗂 **跨项目** | 所有目录拉平到一处，按时间/来源/项目/轮数/大小排序 |
 | 🔍 **搜索** | 过滤标题/路径/首末句，或全文检索对话正文 |
-| ↩️ **无缝回溯** | 回车在原目录执行 `claude --resume` / `codex resume` / `mimo --session` |
+| ↩️ **无缝回溯** | 回车在原目录执行 `claude --resume` / `codex resume` / `mimo --session` / `agy --conversation` |
 | 🗑 **安全删除** | 先进回收站可恢复；空对话/孤儿会话自动标记。MiMoCode 会话无回收站，走 `mimo session delete` 硬删除(双重确认) |
 | 🧹 **批量清理** | 一键把所有空/孤儿会话移入回收站 |
 | ⬇️ **导出** | 把对话导出为 Markdown |
@@ -61,7 +62,7 @@ cchist weekly --project os-animation-autotest --project flash-test-model --proje
 cchist --help
 ```
 
-`cchist weekly` 只读取本机 Claude/Codex/MiMoCode 会话，按上一完整工作周整理证据、每日材料和
+`cchist weekly` 只读取本机 Claude/Codex/MiMoCode/Antigravity 会话，按上一完整工作周整理证据、每日材料和
 `总结提示词.md`，不调用模型、不自动推算工时。生成目录后，把提示词交给 Claude 或 Codex
 继续生成 `每日填报.md` 和 `证据说明.md`；可重复 `--project`，也可用 `--week YYYY-MM-DD`。
 
@@ -103,6 +104,7 @@ cchist --help
 - **Claude Code** — `~/.claude/projects/<目录>/<session-id>.jsonl`
 - **Codex** — `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`
 - **MiMoCode** — `~/.local/share/mimocode/mimocode.db`(SQLite,会话集中在库里)
+- **Antigravity** — `~/.gemini/antigravity-cli/conversations/*.db`(每会话一个 SQLite 文件)
 
 cchist 只读它们。`providers.py` 里的 `Provider` 抽象封装了每个工具的
 存储位置、格式和 resume 命令，其余(回收站/搜索/排序/导出/UI)全部与工具无关。
